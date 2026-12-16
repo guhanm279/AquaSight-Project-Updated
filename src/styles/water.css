@@ -1,0 +1,113 @@
+/* Pool-water backdrop and frosted-glass surfaces. Loaded after theme.css. */
+:root {
+  --glass: linear-gradient(155deg, rgba(16, 47, 67, 0.58), rgba(7, 24, 39, 0.7));
+  --glass-line: rgba(162, 238, 255, 0.22);
+  --glass-blur: blur(14px) saturate(145%);
+}
+
+.aq-water {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(0deg, #071827, #0B3538);
+}
+
+.aq-main-wrap::before { display: none; }
+
+.aq-shell .aq-sidebar,
+.aq-shell .aq-topbar {
+  background: rgba(7, 24, 39, 0.66);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border-color: var(--glass-line);
+}
+
+.aq-shell :is(.aq-card, .aq-card-panel, .aq-kpi, .aq-alert, .aq-cmd-hero, .aq-tile, .aq-stat, .aq-side-card),
+.aq-tutorial-popover {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border-color: var(--glass-line);
+  box-shadow: inset 0 1px 0 rgba(241, 247, 250, 0.12), 0 18px 40px rgba(4, 14, 23, 0.36);
+}
+
+/* keep coloured status tiles recognisable */
+.aq-shell .aq-tile.act { background: linear-gradient(155deg, rgba(59, 18, 25, 0.82), rgba(7, 24, 39, 0.72)); }
+.aq-shell .aq-tile.act.mod { background: linear-gradient(155deg, rgba(51, 34, 11, 0.82), rgba(7, 24, 39, 0.72)); }
+
+/* blur creates stacking contexts; lift the card in use so its dropdowns stay on top */
+.aq-shell :is(.aq-card, .aq-card-panel):focus-within { position: relative; z-index: 5; }
+
+/* crisp type over moving water */
+.aq-shell :is(h1, h2, h3, h4) {
+  color: #fff;
+  text-shadow: none;
+}
+.aq-content { --slate: #B6C6D8; text-shadow: none; }
+.aq-content .leaflet-container { text-shadow: none; }
+
+/* Match the supplied hydro-glass command-centre treatment without softening foreground text. */
+.aq-shell .aq-sidebar,
+.aq-shell .aq-topbar {
+  background: rgba(6, 22, 36, 0.78);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
+  backdrop-filter: blur(14px) saturate(145%);
+  border-color: var(--glass-line);
+}
+
+.aq-shell .aq-nav-btn {
+  min-height: 40px;
+  border-radius: 999px;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+}
+
+.aq-shell .aq-nav-btn.active {
+  background: rgba(11, 53, 56, 0.9);
+  border-color: rgba(34, 211, 238, 0.5);
+}
+
+.aq-shell .aq-brand .mark {
+  border-radius: 50%;
+}
+
+.aq-shell .aq-side-card {
+  background: var(--glass);
+  border-color: var(--glass-line);
+}
+
+.aq-shell .aq-chip-area,
+.aq-shell .aq-bell {
+  border-radius: 999px;
+  background: rgba(16, 47, 67, 0.72);
+}
+
+.aq-current-page {
+  color: #F1F7FA;
+  font: 600 15px/20px var(--f-head);
+  white-space: nowrap;
+}
+
+.aq-shell .aq-cmd-hero,
+.aq-shell .aq-card,
+.aq-shell .aq-card-panel,
+.aq-shell .aq-kpi,
+.aq-shell .aq-alert {
+  border-radius: 12px;
+}
+
+/* CSS text shadows made the moving-water interface look out of focus at rest. */
+.aq-content,
+.aq-content :is(h1, h2, h3, h4, p, span, label, button, a) {
+  text-shadow: none;
+}
+
+/* solid surfaces where blur is unsupported or unwanted */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root { --glass: rgba(11, 37, 56, 0.95); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root { --glass: rgba(11, 37, 56, 0.97); }
+}

@@ -1,0 +1,1 @@
+{"classes": ["Non-Flood", "Flood"], "positive_class": "Flood", "note": "sigmoid output = P(Flood)"}

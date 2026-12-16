@@ -1,0 +1,13 @@
+.git
+.venv
+__pycache__
+**/__pycache__
+*.py[cod]
+.env
+.env.*
+dataset
+dataset_synthetic
+database/*.db
+static/uploaded_photos/*
+!static/uploaded_photos/.gitkeep
+static/generated_complaints/*

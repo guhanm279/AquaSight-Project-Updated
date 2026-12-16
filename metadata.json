@@ -1,0 +1,7 @@
+{
+  "name": "AquaSight",
+  "description": "AI-Based Urban Flood Hazard Mapping & Real-Time Alerts — Report, Verify, Map, Alert.",
+  "requestFramePermissions": [
+    "geolocation"
+  ]
+}
