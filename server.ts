@@ -600,7 +600,7 @@ async function startServer() {
   } else {
     const distDir = path.join(config.ROOT, 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.get('/{*path}', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

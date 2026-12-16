@@ -7,54 +7,43 @@ get a hazard score, and trigger website alerts (and optionally Telegram).
 ## Quick start (5 minutes)
 
 **Windows (Command Prompt)**
-```
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
+```cmd
+npm ci
 copy .env.example .env
-streamlit run app/main.py
+npm run dev
 ```
+
 **macOS / Linux**
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+npm ci
 cp .env.example .env
-streamlit run app/main.py
-```
-Set a unique `ADMIN_USERNAME` and strong `ADMIN_PASSWORD` in `.env`; admin access stays disabled until both are set. Optionally set `CARTO_API_KEY` for CARTO basemaps. Do not paste credentials or API keys into Python source or commit `.env`. Then open **Admin Panel → C. Operations → Load Demo Scenario** to fill the map with a
-high-risk hotspot, a moderate hotspot and a few other reports, so you can see everything working before any real data exists.
-
-## Deploy with the image model enabled
-
-The Docker image pins a supported Python runtime, installs TensorFlow CPU inference dependencies, and includes the
-MobileNetV2 model. The build intentionally fails if `ai_model/model/aquasight_flood_model.keras` is missing.
-Build and run from the project root:
-
-```bash
-docker build -t aquasight .
-docker run --env-file .env -p 8501:8501 \
-  -v aquasight-db:/app/database \
-  -v aquasight-uploads:/app/static/uploaded_photos \
-  -v aquasight-complaints:/app/static/generated_complaints \
-  aquasight
+npm run dev
 ```
 
-Set a unique `ADMIN_USERNAME` and a strong `ADMIN_PASSWORD` in the deployment environment (or `.env` for local
-Docker use). Admin access stays disabled when either value is missing or the password is still the example default;
-citizen reporting and public pages remain available. Never commit `.env`. Attach persistent storage for the three
-Docker volumes when deploying to a hosting provider because SQLite data and uploaded evidence otherwise may not
-survive container replacement. The app is a prototype, not an official emergency-warning service.
+Set a unique `ADMIN_USERNAME` and strong `ADMIN_PASSWORD` in `.env`; admin access stays disabled until both are set. Optional integrations can be configured with the variables in `.env.example`. Never commit `.env` or paste secrets into source code.
 
-For a native Render Python web service instead of Docker, keep the service's build command as
-`pip install -r requirements.txt` and use this start command:
+## Deploy to Render
 
-```bash
-streamlit run app/main.py --server.address=0.0.0.0 --server.port $PORT
-```
+This repository includes a Render Blueprint in `render.yaml`. In Render, choose **New → Blueprint**, connect this
+GitHub repository, and deploy the Blueprint from the `main` branch. It creates a native Node web service using:
 
-The root `.python-version` pins Render to Python 3.11, and `requirements.txt` installs TensorFlow CPU on Linux;
-after pushing changes, trigger a **Clear build cache & deploy** if Render still reports “No model” so it reinstalls
-the updated dependencies. Check the deploy logs for a successful TensorFlow install before testing a photo.
+* Build command: `npm ci && npm run build`
+* Start command: `npm start`
+* Health check: `/api/config`
+* Node.js: 24.24.0
+
+The Blueprint sets `ADMIN_USERNAME=admin` and generates a unique `ADMIN_PASSWORD`. Find the generated password in
+the service's Environment settings; change it there if needed. Render supplies `PORT` automatically. Do not add
+`.env` to GitHub or copy its contents into source files. Configure optional Telegram, CARTO, or email credentials
+as Render environment variables only.
+
+**Important prototype limitation:** reports and uploaded photos are currently kept in process memory, not a database
+or object store. They are lost whenever the service restarts, redeploys, or spins down. Render's Free web services
+spin down after inactivity, so use this setup for demos only. Durable production deployment requires adding persistent
+database and photo storage first. AquaSight is not an official emergency-warning service.
+
+The native Node deployment uses the built-in Hydro-Vision classifier. MobileNetV2 inference requires a separate
+Python/TensorFlow runtime; when it is unavailable, the server falls back to Hydro-Vision.
 
 ## The interface — "Deep Ocean Intelligence"
 
