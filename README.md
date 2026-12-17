@@ -25,12 +25,10 @@ Set a unique `ADMIN_USERNAME` and strong `ADMIN_PASSWORD` in `.env`; admin acces
 ## Deploy to Render
 
 This repository includes a Render Blueprint in `render.yaml`. In Render, choose **New → Blueprint**, connect this
-GitHub repository, and deploy the Blueprint from the `main` branch. It creates a native Node web service using:
+GitHub repository, and deploy the Blueprint from the `main` branch. It creates a Docker web service using:
 
-* Build command: `npm ci && npm run build`
-* Start command: `npm start`
+* The root `Dockerfile` installs Node.js, Python 3, TensorFlow, and Pillow, then builds and starts the app.
 * Health check: `/api/config`
-* Node.js: 24.24.0
 
 The Blueprint sets `ADMIN_USERNAME=admin` and generates a unique `ADMIN_PASSWORD`. Find the generated password in
 the service's Environment settings; change it there if needed. Render supplies `PORT` automatically. Do not add
@@ -39,11 +37,15 @@ as Render environment variables only.
 
 **Important prototype limitation:** reports and uploaded photos are currently kept in process memory, not a database
 or object store. They are lost whenever the service restarts, redeploys, or spins down. Render's Free web services
-spin down after inactivity, so use this setup for demos only. Durable production deployment requires adding persistent
+spin down after inactivity, so use this setup for demos only. TensorFlow inference can also exceed the memory available
+on a Free instance; if the model worker fails to initialize, check the service logs and use a plan with more memory.
+Durable production deployment requires adding persistent
 database and photo storage first. AquaSight is not an official emergency-warning service.
 
-The native Node deployment uses the built-in Hydro-Vision classifier. MobileNetV2 inference requires a separate
-Python/TensorFlow runtime; when it is unavailable, the server falls back to Hydro-Vision.
+The Docker image pins the MobileNetV2 inference dependencies in `requirements-model.txt` and configures the Python
+worker automatically. For local development, install Python 3 and run `python -m pip install -r requirements-model.txt`;
+set `AQUASIGHT_PYTHON` if the Python executable is not on your PATH. The app uses Hydro-Vision while MobileNetV2 is
+loading, then reports the combined ensemble when both models are ready.
 
 ## The interface — "Deep Ocean Intelligence"
 
@@ -70,7 +72,7 @@ reports to manual review. Python 3, TensorFlow, NumPy, and Pillow are required f
 | | Lightweight model | MobileNetV2 model |
 |---|---|---|
 | Train | `python ai_model/train_lite.py` | `python ai_model/train_model.py` |
-| Needs | nothing extra, any laptop CPU, ~1 min | `pip install -r requirements-tf.txt`, GPU/Colab recommended |
+| Needs | nothing extra, any laptop CPU, ~1 min | Python 3, TensorFlow and Pillow (`requirements-model.txt`); GPU/Colab recommended for training |
 | How | OpenCV colour/texture/edge features + calibrated scikit-learn classifier | transfer learning + fine-tuning |
 | Expect | decent baseline, weaker on hard negatives | best accuracy once you have 300+ images/class |
 
@@ -97,8 +99,8 @@ reports to manual review. Python 3, TensorFlow, NumPy, and Pillow are required f
 
 * **Overview** – live risk banner, 5 KPIs, ranked hotspots, hourly chart, latest verified reports, system status & thresholds
 * **Report Flood** – photo (EXIF GPS auto-fill) · map/GPS location · severity and rainfall · optional administrator-reviewed department correction request
-* **Live Flood Map** – dark GIS base map, numbered hotspot clusters, photo popups, hotspot circles, heatmap, time filter, needs-review layer; “Locate on map” from any alert
-* **Alerts & Warnings** – 2-column alert cards with score bar, trigger reason, recommended action, evidence photos
+* **Live Flood Map** – dark GIS base map, numbered hotspot clusters, photo popups, hotspot circles, heatmap, time filter, needs-review layer; “Locate on map” from any alert. Active hotspots show a no-rain caveat only when live weather reports under 0.1 mm.
+* **Alerts & Warnings** – 2-column alert cards with score bar, trigger reason, recommended action, evidence photos, and the same conditional live-weather caveat
 * **Admin Panel** (password) – A. review queue (approve / reject / merge duplicate / set rainfall / delete) · B. filterable table + CSV · C. model metrics, Telegram test, demo & hotspot controls · D. correction email review and authority email history
 
 The sidebar links to the AquaSight Telegram channel for city updates. Citizens can optionally request that a correction

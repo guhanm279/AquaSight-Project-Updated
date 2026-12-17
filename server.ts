@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import type { ReportStatus, Severity } from './src/types.ts';
+import type { Hotspot, ReportStatus, Severity } from './src/types.ts';
 import * as config from './server/config.ts';
 import * as store from './server/store.ts';
 import {
@@ -113,6 +113,21 @@ function buildPublicConfig() {
   };
 }
 
+async function addLiveWeather(hotspots: Hotspot[]): Promise<Hotspot[]> {
+  return Promise.all(
+    hotspots.map(async (hotspot) => {
+      if (!hotspot.active || hotspot.level === 'Low') return hotspot;
+      const weather = await getPilotWeather(hotspot.latitude, hotspot.longitude);
+      return {
+        ...hotspot,
+        current_rainfall_mm: weather.rainfall_mm,
+        current_weather_source: weather.source,
+        current_weather_updated_at: weather.updated_at,
+      };
+    }),
+  );
+}
+
 async function afterAdminChange(msg: string) {
   const hotspots = refreshHotspotsAndScores();
   const note = await dispatchNotifications(getActiveAlerts(hotspots));
@@ -136,7 +151,7 @@ async function startServer() {
   });
 
   app.get('/api/overview', async (_req, res) => {
-    const hotspots = computeHotspots();
+    const hotspots = await addLiveWeather(computeHotspots());
     const alerts = getActiveAlerts(hotspots).map((a) => ({
       ...a,
       telegram_sent: store.alertAlreadySent(a.hotspot_id, 'High', 'telegram'),
@@ -195,7 +210,7 @@ async function startServer() {
     res.json({ results });
   });
 
-  app.get('/api/map', (req, res) => {
+  app.get('/api/map', async (req, res) => {
     const hoursRaw = req.query.hours;
     const hours = hoursRaw && hoursRaw !== 'all' ? Number(hoursRaw) : null;
     let reports = store.fetchReports({ statuses: ['Verified', 'Needs Review'] });
@@ -206,7 +221,7 @@ async function startServer() {
         return (dt ? dt.getTime() : sinceMs) >= sinceMs;
       });
     }
-    const hotspots = computeHotspots();
+    const hotspots = await addLiveWeather(computeHotspots());
     const ridSet = new Set(reports.map((r) => r.report_id));
     const visibleHotspots = hotspots.filter((h) => h.report_ids.some((id) => ridSet.has(id)));
     res.json({
@@ -218,8 +233,8 @@ async function startServer() {
     });
   });
 
-  app.get('/api/alerts', (_req, res) => {
-    const hotspots = computeHotspots();
+  app.get('/api/alerts', async (_req, res) => {
+    const hotspots = await addLiveWeather(computeHotspots());
     const alerts = getActiveAlerts(hotspots).map((a) => ({
       ...a,
       telegram_sent: store.alertAlreadySent(a.hotspot_id, 'High', 'telegram'),

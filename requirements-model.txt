@@ -1,0 +1,2 @@
+tensorflow==2.22.0
+Pillow==11.3.0

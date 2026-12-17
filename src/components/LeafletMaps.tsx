@@ -124,6 +124,13 @@ function popupHtml(r: FloodReport, hs: Hotspot | null, level: string): string {
       'Hotspot count',
       hs ? `${hs.report_count} report${hs.report_count !== 1 ? 's' : ''}` : '—',
     );
+  const noRainNotice =
+    hs?.current_weather_source === 'open-meteo' &&
+    hs.current_rainfall_mm !== null &&
+    hs.current_rainfall_mm !== undefined &&
+    hs.current_rainfall_mm < 0.1
+      ? `<div style="margin-top:10px;padding:8px;background:#12384b;border-radius:6px;color:#c9f4fa;font-size:11px">Latest weather update shows no rain (${esc(timeAgo(hs.current_weather_updated_at))}). Blocked drains or pipeline leaks can still cause flooding; keep watch and follow local guidance.</div>`
+      : '';
 
   return (
     `<div style="width:290px;font-family:Inter,system-ui,sans-serif">` +
@@ -132,7 +139,7 @@ function popupHtml(r: FloodReport, hs: Hotspot | null, level: string): string {
     `<div style="padding:12px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">` +
     `<div><div style="font:500 11px 'Fragment Mono',ui-monospace,Menlo,Consolas,monospace;color:#22D3EE">${esc(rptId(r))}</div>` +
     `<div style="font:600 15px Manrope,Inter,system-ui,sans-serif;margin-top:2px">${esc(where)}</div></div>${score}</div>` +
-    `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;margin-top:10px;padding-top:10px;border-top:1px solid #143044">${grid}</div></div></div>`
+    `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;margin-top:10px;padding-top:10px;border-top:1px solid #143044">${grid}</div>${noRainNotice}</div></div>`
   );
 }
 

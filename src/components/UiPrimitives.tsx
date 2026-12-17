@@ -485,8 +485,27 @@ export function StatusBanner({
             {n} active {what}
             {n !== 1 ? 's' : ''} detected: {names}.
           </p>
+          <NoRainNotice hotspot={worst} />
         </div>
       </div>
+    </div>
+  );
+}
+
+function NoRainNotice({ hotspot }: { hotspot: Hotspot }) {
+  if (
+    hotspot.current_weather_source !== 'open-meteo' ||
+    hotspot.current_rainfall_mm === null ||
+    hotspot.current_rainfall_mm === undefined ||
+    hotspot.current_rainfall_mm >= 0.1
+  ) {
+    return null;
+  }
+  return (
+    <div className="aq-msg info" role="note" style={{ marginTop: 8, padding: '8px 10px', fontSize: 12 }}>
+      Open-Meteo&apos;s latest update shows no rain at this location ({timeAgo(hotspot.current_weather_updated_at)}).
+      Flooding can still result from blocked drains, pipeline leaks, or other issues. Keep watch and
+      follow local authority guidance.
     </div>
   );
 }
@@ -522,6 +541,7 @@ export function HotspotCard({
           <span className={k} style={{ width: `${Math.min(100, hotspot.hazard_score * 10)}%` }} />
         </div>
       </div>
+      <NoRainNotice hotspot={hotspot} />
       {footer}
     </article>
   );
@@ -568,6 +588,7 @@ export function AlertCard({
           <span className={k} style={{ width: `${Math.min(100, alert.hazard_score * 10)}%` }} />
         </div>
       </div>
+      <NoRainNotice hotspot={alert} />
 
       <div className="aq-tiles">
         <div className="aq-tile">

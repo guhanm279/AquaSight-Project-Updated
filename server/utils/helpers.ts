@@ -298,7 +298,7 @@ export async function getPilotWeather(
     weatherCache.set(key, { expiresAt: Date.now() + 5 * 60_000, data });
     return data;
   } catch {
-    return {
+    const unavailable: PilotWeather = {
       rainfall_mm: null,
       temperature_c: null,
       humidity_pct: null,
@@ -307,6 +307,8 @@ export async function getPilotWeather(
       source: 'unavailable',
       updated_at: toIso(nowUtc()),
     };
+    weatherCache.set(key, { expiresAt: Date.now() + 30_000, data: unavailable });
+    return unavailable;
   } finally {
     clearTimeout(timer);
   }

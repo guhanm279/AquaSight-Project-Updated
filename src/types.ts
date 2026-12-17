@@ -40,6 +40,9 @@ export interface Hotspot {
   rainfall_mm: number | null;
   rainfall_known: boolean;
   rain_label: string;
+  current_rainfall_mm?: number | null;
+  current_weather_source?: string;
+  current_weather_updated_at?: string;
   density_score: number;
   severity_score: number;
   rain_score: number;
