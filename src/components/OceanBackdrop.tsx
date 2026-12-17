@@ -113,5 +113,10 @@ export function OceanBackdrop({ enabled }: { enabled: boolean }) {
     };
   }, [enabled]);
 
-  return <canvas ref={ref} className="aq-water" aria-hidden="true" />;
+  return (
+    <>
+      <canvas ref={ref} className="aq-water" aria-hidden="true" />
+      {enabled ? <div className="aq-rain" aria-hidden="true" /> : null}
+    </>
+  );
 }

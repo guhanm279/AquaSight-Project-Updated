@@ -288,6 +288,10 @@ export function ReportPage({
   if (result) {
     const { status, prediction, report, hotspot } = result;
     const kind = status === 'Verified' ? 'low' : status === 'Rejected' ? 'high' : 'mod';
+    const dryWeatherReport =
+      report.rainfall_source === 'open-meteo' &&
+      report.rainfall_mm !== null &&
+      report.rainfall_mm < 0.1;
     const title =
       status === 'Verified'
         ? `Flood confirmed and mapped${hotspot ? ` to hotspot ${hotspot.label}` : ''}`
@@ -431,6 +435,15 @@ export function ReportPage({
             ) : null}
           </div>
           <div>
+            {dryWeatherReport ? (
+              <div className="aq-msg warning" role="status">
+                <strong>Flood report during dry weather.</strong> Open-Meteo recorded no rain at
+                this location when the report was submitted ({rainText(report.rainfall_mm)}).
+                Waterlogging without rain may indicate a blocked drain, leaking or damaged pipe,
+                or another infrastructure issue. This is not a diagnosis; local authorities should
+                inspect the site.
+              </div>
+            ) : null}
             {hotspot && hotspot.active && (hotspot.level === 'High' || hotspot.level === 'Moderate') ? (
               <div className={`aq-msg ${hotspot.level === 'High' ? 'error' : 'warning'}`}>
                 <strong>
