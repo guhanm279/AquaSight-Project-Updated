@@ -27,25 +27,26 @@ Set a unique `ADMIN_USERNAME` and strong `ADMIN_PASSWORD` in `.env`; admin acces
 This repository includes a Render Blueprint in `render.yaml`. In Render, choose **New → Blueprint**, connect this
 GitHub repository, and deploy the Blueprint from the `main` branch. It creates a Docker web service using:
 
-* The root `Dockerfile` installs Node.js, Python 3, TensorFlow, and Pillow, then builds and starts the app.
+* The root `Dockerfile` builds a lightweight Node.js image. The Free Blueprint sets `AQUASIGHT_BACKEND=none`, so reports go to administrator review instead of starting TensorFlow.
 * Health check: `/api/config`
 
 The Blueprint sets `ADMIN_USERNAME=admin` and generates a unique `ADMIN_PASSWORD`. Find the generated password in
 the service's Environment settings; change it there if needed. Render supplies `PORT` automatically. Do not add
-`.env` to GitHub or copy its contents into source files. Configure optional Telegram, CARTO, or email credentials
-as Render environment variables only.
+`.env` to GitHub or copy its contents into source files. Configure optional Telegram, CARTO, LocationIQ, Mapillary, or email
+credentials as Render environment variables only.
 
 **Important prototype limitation:** reports and uploaded photos are currently kept in process memory, not a database
 or object store. They are lost whenever the service restarts, redeploys, or spins down. Render's Free web services
-spin down after inactivity, so use this setup for demos only. TensorFlow inference can also exceed the memory available
-on a Free instance; if the model worker fails to initialize, check the service logs and use a plan with more memory.
+spin down after inactivity, so use this setup for demos only. The Free Blueprint uses manual review rather than loading
+TensorFlow. Automatic model inference needs a paid, higher-memory deployment with the model dependencies installed.
 Durable production deployment requires adding persistent
 database and photo storage first. AquaSight is not an official emergency-warning service.
 
-The Docker image pins the MobileNetV2 inference dependencies in `requirements-model.txt` and configures the Python
-worker automatically. For local development, install Python 3 and run `python -m pip install -r requirements-model.txt`;
-set `AQUASIGHT_PYTHON` if the Python executable is not on your PATH. The app uses Hydro-Vision while MobileNetV2 is
-loading, then reports the combined ensemble when both models are ready.
+For local development with MobileNetV2, install Python 3 and run `python -m pip install -r requirements-model.txt`;
+set `AQUASIGHT_PYTHON` if the Python executable is not on your PATH. Render's Free Blueprint disables automatic
+classification for memory stability. To enable automatic classification on a paid deployment, use a larger plan,
+install `requirements-model.txt` in the Docker image, include the model file, and set `AQUASIGHT_BACKEND=keras`.
+Reports can still be reviewed and verified by an administrator.
 
 ## The interface — "Deep Ocean Intelligence"
 
@@ -114,7 +115,11 @@ administrator credentials are verified; administrative review, email and operati
 
 ## Configuration (`.env`)
 
-See `.env.example`. Set `CARTO_API_KEY` for the Dark Ocean GIS and Light map layers; the key is sent as `?key=...` on every CARTO tile URL. The Street map layer uses OpenStreetMap and does not need a CARTO key. Keep the CARTO and OpenStreetMap attribution visible. Thresholds live in `config.py`. Telegram: create a bot with @BotFather, add it to a group, put the token and chat id in `.env`.
+See `.env.example`. Set `CARTO_API_KEY` for the Dark Ocean GIS and Light map layers; the key is sent as `?key=...` on every CARTO tile URL. The Street map layer uses OpenStreetMap and does not need a CARTO key. Keep the CARTO and OpenStreetMap attribution visible. Telegram: create a bot with @BotFather, add it to a group, put the token and chat id in `.env`.
+
+Photo verification requires original gallery images with EXIF GPS and capture time, within 50 m of the submitter's live GPS and taken in the last 15 minutes. Live camera captures are stamped with device coordinates, address, time and compass heading when the browser provides it. Set `LOCATIONIQ_API_KEY` for reverse-geocoded addresses and the optional static map thumbnail on photo stamps; when it is missing or unavailable, OpenStreetMap Nominatim supplies addresses and the photo stamp keeps its coordinate badge without a map. LocationIQ offers a free tier without requiring a credit card. The admin review map uses free OpenStreetMap street tiles and Esri World Imagery satellite tiles. Optionally set `MAPILLARY_ACCESS_TOKEN` to show nearby Mapillary street-level imagery; without it or nearby coverage, the interactive satellite map remains available. The admin panel also links out to Google Street View without an API key.
+
+Verification thresholds and photo limits live in `server/config.ts`.
 Never commit `.env` (it is in `.gitignore`).
 
 ## Tests

@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { api, setAdminToken } from '../api.ts';
 import type {
   AlertLogEntry,
@@ -30,8 +32,122 @@ import {
 type AdminTab = 'queue' | 'table' | 'ops' | 'emails';
 const PAGE_SIZE = 8;
 
+function LocationReviewPanel({
+  mapillaryConfigured,
+  latitude,
+  longitude,
+}: {
+  mapillaryConfigured: boolean;
+  latitude: number;
+  longitude: number;
+}) {
+  const mapContainerRef = React.useRef<HTMLDivElement | null>(null);
+  const [mapillaryImage, setMapillaryImage] = useState<{
+    imageUrl: string;
+    capturedAt: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!mapContainerRef.current) return;
+    const map = L.map(mapContainerRef.current, {
+      center: [latitude, longitude],
+      zoom: 17,
+      zoomControl: true,
+    });
+    const street = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 20,
+    });
+    const satellite = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      {
+        attribution:
+          'Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community',
+        maxZoom: 19,
+      },
+    ).addTo(map);
+    L.control.layers({ Street: street, Satellite: satellite }).addTo(map);
+    L.marker([latitude, longitude]).addTo(map).bindTooltip('Report location').openTooltip();
+    L.control.scale({ imperial: false }).addTo(map);
+    return () => {
+      map.remove();
+    };
+  }, [latitude, longitude]);
+
+  useEffect(() => {
+    let active = true;
+    setMapillaryImage(null);
+    if (!mapillaryConfigured) {
+      return () => {
+        active = false;
+      };
+    }
+    void api
+      .mapillaryNearby(latitude, longitude)
+      .then((result) => {
+        if (active && result.available && result.imageUrl) {
+          setMapillaryImage({ imageUrl: result.imageUrl, capturedAt: result.capturedAt });
+        }
+      })
+      .catch(() => {
+        if (active) setMapillaryImage(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [mapillaryConfigured, latitude, longitude]);
+
+  const streetViewUrl =
+    `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${latitude},${longitude}`;
+
+  return (
+    <div>
+      <div
+        ref={mapContainerRef}
+        aria-label="Interactive report location map"
+        style={{
+          width: '100%',
+          height: 240,
+          borderRadius: 8,
+          border: '1px solid var(--outline)',
+          background: 'var(--mn)',
+        }}
+      />
+      {mapillaryImage ? (
+        <div style={{ marginTop: 8 }}>
+          <img
+            src={mapillaryImage.imageUrl}
+            alt="Nearby Mapillary street-level imagery"
+            style={{
+              width: '100%',
+              height: 180,
+              objectFit: 'cover',
+              borderRadius: 8,
+              border: '1px solid var(--outline)',
+            }}
+          />
+          <p className="aq-caption">
+            © Mapillary
+            {mapillaryImage.capturedAt ? ` · ${mapillaryImage.capturedAt}` : ''}
+          </p>
+        </div>
+      ) : null}
+      <a
+        className="aq-btn aq-btn-sm"
+        href={streetViewUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        style={{ display: 'inline-flex', marginTop: 8, textDecoration: 'none' }}
+      >
+        Open in Google Street View
+      </a>
+    </div>
+  );
+}
+
 function AdminReportCard({
   report,
+  appConfig,
   verified,
   rainPresets,
   onChanged,
@@ -39,6 +155,7 @@ function AdminReportCard({
   onZoom,
 }: {
   report: FloodReport;
+  appConfig: AppConfig;
   verified: FloodReport[];
   rainPresets: Record<string, number>;
   onChanged: (msg: string) => void;
@@ -101,36 +218,145 @@ function AdminReportCard({
       </div>
 
       {report.photo_path ? (
-        <button
-          type="button"
-          className="aq-thumb-btn"
-          style={{ width: '100%', display: 'block' }}
-          onClick={() =>
-            onZoom({
-              src: report.photo_path,
-              title: `${rptId(report)} · ${where}`,
-              subtitle: `${timeAgo(report.timestamp)} · ${rainText(report.rainfall_mm)} · ${fmtCoords(report.latitude, report.longitude)}`,
-              badge: report.severity.toUpperCase(),
-            })
-          }
-          aria-label={`Inspect photo for ${rptId(report)}`}
-        >
-          <img
-            src={report.photo_path}
-            alt={rptId(report)}
+        <div>
+          <div
             style={{
-              width: '100%',
-              maxHeight: 240,
-              objectFit: 'cover',
-              borderRadius: 8,
-              border: '1px solid var(--outline)',
-              display: 'block',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+              gap: 12,
             }}
-          />
-          <span className="aq-thumb-zoom" aria-hidden="true">
-            <Icon name="maximize" size={12} />
-          </span>
-        </button>
+          >
+            <div>
+              <div className="aq-caption">Citizen photo</div>
+              <button
+                type="button"
+                className="aq-thumb-btn"
+                style={{ width: '100%', display: 'block' }}
+                onClick={() =>
+                  onZoom({
+                    src: report.photo_path,
+                    title: `${rptId(report)} · ${where}`,
+                    subtitle: `${timeAgo(report.timestamp)} · ${rainText(report.rainfall_mm)} · ${fmtCoords(report.latitude, report.longitude)}`,
+                    badge: report.severity.toUpperCase(),
+                  })
+                }
+                aria-label={`Inspect photo for ${rptId(report)}`}
+              >
+                <img
+                  src={report.photo_path}
+                  alt={rptId(report)}
+                  style={{
+                    width: '100%',
+                    height: 240,
+                    objectFit: 'cover',
+                    borderRadius: 8,
+                    border: '1px solid var(--outline)',
+                    display: 'block',
+                  }}
+                />
+                <span className="aq-thumb-zoom" aria-hidden="true">
+                  <Icon name="maximize" size={12} />
+                </span>
+              </button>
+            </div>
+            <div>
+              <div className="aq-caption">Interactive location map · toggle street or satellite</div>
+              <LocationReviewPanel
+                mapillaryConfigured={appConfig.mapillaryConfigured}
+                latitude={report.evidence?.[0]?.latitude ?? report.latitude}
+                longitude={report.evidence?.[0]?.longitude ?? report.longitude}
+              />
+            </div>
+          </div>
+          {(report.evidence?.length ?? 0) > 1 ? (
+            <div style={{ display: 'flex', gap: 8, overflowX: 'auto', marginTop: 10 }}>
+              {report.evidence!.slice(1).map((photo, index) => (
+                <button
+                  key={photo.photo_path}
+                  type="button"
+                  className="aq-thumb-btn"
+                  onClick={() =>
+                    onZoom({
+                      src: photo.photo_path,
+                      title: `${rptId(report)} · evidence ${index + 2}`,
+                      subtitle: `${photo.capture_source} · ${photo.taken_at} · ${photo.geo_status}`,
+                      badge: report.severity.toUpperCase(),
+                    })
+                  }
+                  aria-label={`Inspect evidence photo ${index + 2}`}
+                >
+                  <img
+                    src={photo.photo_path}
+                    alt={`Evidence ${index + 2}`}
+                    style={{ width: 120, height: 80, objectFit: 'cover', borderRadius: 6 }}
+                  />
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {report.evidence?.length ? (
+            <div style={{ marginTop: 12 }}>
+              <div className="aq-caption">
+                Photo location checks · {appConfig.geoToleranceM} m from live GPS
+              </div>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+                  gap: 8,
+                  marginTop: 6,
+                }}
+              >
+                {report.evidence.map((photo, index) => {
+                  const color =
+                    photo.geo_status === 'pass'
+                      ? '#22C55E'
+                      : photo.geo_status === 'fail'
+                        ? '#EF4444'
+                        : '#F59E0B';
+                  const status =
+                    photo.geo_status === 'pass'
+                      ? `Matched live GPS${photo.distance_m === null ? '' : ` · ${Math.round(photo.distance_m)} m`}`
+                      : photo.geo_status === 'fail'
+                        ? `Outside limit${photo.distance_m === null ? '' : ` · ${Math.round(photo.distance_m)} m`}`
+                        : photo.capture_source === 'gallery'
+                          ? 'Original photo has no GPS data'
+                          : 'GPS comparison unavailable';
+                  const coordinates =
+                    photo.latitude !== null && photo.longitude !== null
+                      ? `${photo.latitude.toFixed(6)}, ${photo.longitude.toFixed(6)}`
+                      : 'Coordinates unavailable';
+                  return (
+                    <div
+                      key={photo.photo_path}
+                      style={{
+                        border: `1px solid ${color}66`,
+                        borderRadius: 8,
+                        padding: '8px 10px',
+                        background: 'var(--mn)',
+                      }}
+                    >
+                      <div style={{ font: '600 11px/16px var(--f-body)', color: 'var(--white)' }}>
+                        Photo {index + 1} · {photo.capture_source}
+                      </div>
+                      <div style={{ font: '600 12px/18px var(--f-body)', color }}>{status}</div>
+                      <div style={{ font: '400 10px/15px var(--f-mono)', color: 'var(--slate)' }}>
+                        {coordinates}
+                        {photo.address ? ` · ${photo.address}` : ''}
+                        {' · '}
+                        {fmtClock(photo.taken_at)}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : report.photo_path ? (
+            <div className="aq-msg info" style={{ marginTop: 10 }}>
+              Per-photo GPS verification details were not saved for this report.
+            </div>
+          ) : null}
+        </div>
       ) : (
         <EmptyState
           ico="image"
@@ -593,6 +819,7 @@ export function AdminPage({
                   <AdminReportCard
                     key={r.report_id}
                     report={r}
+                    appConfig={appConfig}
                     verified={verifiedReports}
                     rainPresets={appConfig.rainPresets}
                     onChanged={handleChanged}

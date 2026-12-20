@@ -25,6 +25,39 @@ export interface FloodReport {
   hazard_score: number | null;
   alert_sent: number;
   is_demo: number;
+  evidence?: EvidencePhoto[];
+}
+
+export interface EvidencePhoto {
+  photo_path: string;
+  photo_hash: string | null;
+  capture_source: 'camera' | 'gallery';
+  taken_at: string;
+  heading: number | null;
+  address: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  distance_m: number | null;
+  geo_status: 'pass' | 'fail' | 'missing';
+}
+
+export interface GeoPhotoResult {
+  index: number;
+  capture_source: 'camera' | 'gallery';
+  taken_at: string;
+  heading: number | null;
+  address: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  distance_m: number | null;
+  status: 'pass' | 'fail' | 'missing';
+}
+
+export interface GeoVerification {
+  tolerance_m: number;
+  live: { latitude: number; longitude: number; accuracy_m: number | null };
+  photos: GeoPhotoResult[];
+  all_passed: boolean;
 }
 
 export interface Hotspot {
@@ -144,6 +177,9 @@ export interface AppConfig {
   brevoConfigured: boolean;
   adminConfigured: boolean;
   cartoApiKey: string;
+  mapillaryConfigured: boolean;
+  geoToleranceM: number;
+  photoFreshnessMinutes: number;
   modelStatus: ModelStatus;
 }
 
@@ -193,4 +229,5 @@ export interface SubmitReportResult {
     email_id: number;
     status: string;
   } | null;
+  geo?: GeoVerification;
 }

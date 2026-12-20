@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import exifr from 'exifr';
+import sharp, { type OverlayOptions } from 'sharp';
 import * as config from '../config.ts';
 import * as store from '../store.ts';
 
@@ -102,7 +103,90 @@ export async function extractTakenAt(buf: Buffer): Promise<Date | null> {
   }
 }
 
-export function saveUpload(data: Buffer): { relPath: string; photoHash: string; mime: string } {
+export async function extractGps(buf: Buffer): Promise<{ latitude: number; longitude: number } | null> {
+  try {
+    const gps = await exifr.gps(buf);
+    if (!gps) return null;
+    const { latitude, longitude } = gps;
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+    if (latitude === 0 && longitude === 0) return null;
+    if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
+    return { latitude, longitude };
+  } catch {
+    return null;
+  }
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+export async function stampPhoto(
+  data: Buffer,
+  details: {
+    address: string;
+    latitude: number;
+    longitude: number;
+    takenAt: string;
+    heading: number | null;
+    mapImage: Buffer | null;
+  },
+): Promise<Buffer> {
+  const image = sharp(data).rotate();
+  const inputMetadata = await image.metadata();
+  if (!inputMetadata.width || !inputMetadata.height) {
+    throw new ImageError('The photo dimensions could not be read.');
+  }
+  if (
+    inputMetadata.width > 20_000 ||
+    inputMetadata.height > 20_000 ||
+    inputMetadata.width * inputMetadata.height > 40_000_000
+  ) {
+    throw new ImageError('The photo dimensions are too large to process safely.');
+  }
+  const { data: oriented, info } = await image.toBuffer({ resolveWithObject: true });
+  const { width, height } = info;
+  const scale = Math.max(1, width / 1000);
+  const padding = Math.round(12 * scale);
+  const lineHeight = Math.round(18 * scale);
+  const mapWidth = details.mapImage ? Math.min(Math.round(150 * scale), Math.floor(width * 0.24)) : 0;
+  const mapHeight = details.mapImage ? Math.round(mapWidth * 0.64) : 0;
+  const panelHeight = Math.max(lineHeight * 3 + padding * 2, mapHeight + padding * 2);
+  const address = escapeXml(details.address.slice(0, Math.max(24, Math.floor(width / (8 * scale)))));
+  const coords = `${details.latitude.toFixed(6)}, ${details.longitude.toFixed(6)}`;
+  const time = escapeXml(
+    `${details.takenAt}${details.heading === null ? '' : ` · heading ${details.heading}°`}`,
+  );
+  const textWidth = width - mapWidth - padding * (mapWidth ? 3 : 2);
+  const svg = Buffer.from(
+    `<svg width="${width}" height="${panelHeight}" xmlns="http://www.w3.org/2000/svg">` +
+      `<rect width="100%" height="100%" fill="rgba(2,12,22,0.82)"/>` +
+      `<g fill="#fff" font-family="Arial,sans-serif">` +
+      `<text x="${padding}" y="${padding + lineHeight}" font-size="${14 * scale}" font-weight="600" textLength="${textWidth}" lengthAdjust="spacingAndGlyphs">${address}</text>` +
+      `<text x="${padding}" y="${padding + lineHeight * 2}" font-size="${12 * scale}">${escapeXml(coords)}</text>` +
+      `<text x="${padding}" y="${padding + lineHeight * 3}" font-size="${12 * scale}">${time}</text>` +
+      `</g></svg>`,
+  );
+  const overlays: OverlayOptions[] = [
+    { input: svg, left: 0, top: height - panelHeight },
+  ];
+  if (details.mapImage && mapWidth > 0) {
+    const map = await sharp(details.mapImage).resize(mapWidth, mapHeight).png().toBuffer();
+    overlays.push({
+      input: map,
+      left: width - mapWidth - padding,
+      top: height - panelHeight + Math.floor((panelHeight - mapHeight) / 2),
+    });
+  }
+  return sharp(oriented).composite(overlays).jpeg({ quality: 90 }).toBuffer();
+}
+
+export function validateUpload(data: Buffer): void {
   if (!data || data.length === 0) {
     throw new ImageError('The uploaded file is empty.');
   }
@@ -116,6 +200,11 @@ export function saveUpload(data: Buffer): { relPath: string; photoHash: string; 
   if (data.length < 128) {
     throw new ImageError('The photo is too small to analyse. Please upload a clearer image.');
   }
+}
+
+export function saveUpload(data: Buffer): { relPath: string; photoHash: string; mime: string } {
+  validateUpload(data);
+  const detected = detectImageType(data)!;
   const cleaned = detected.ext === 'jpg' ? stripJpegExif(data) : data;
   const photoHash = computeFingerprint(cleaned);
   const filename = `report_${crypto.randomBytes(6).toString('hex')}.${detected.ext}`;

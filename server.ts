@@ -18,6 +18,7 @@ import {
   fmtClock,
   fmtCoords,
   getPilotWeather,
+  haversineDistanceM,
   hourlyCounts,
   nowUtc,
   parseTs,
@@ -109,6 +110,9 @@ function buildPublicConfig() {
     brevoConfigured: brevoConfigured(),
     adminConfigured: config.adminCredentialsConfigured(),
     cartoApiKey: config.CARTO_API_KEY,
+    mapillaryConfigured: Boolean(config.MAPILLARY_ACCESS_TOKEN),
+    geoToleranceM: config.GEO_TOLERANCE_M,
+    photoFreshnessMinutes: config.PHOTO_FRESHNESS_MINUTES,
     modelStatus: getModelStatus(),
   };
 }
@@ -137,9 +141,81 @@ async function afterAdminChange(msg: string) {
   };
 }
 
+interface MapillaryNearbyImage {
+  available: boolean;
+  imageUrl: string | null;
+  capturedAt: string | null;
+}
+
+async function findNearbyMapillaryImage(lat: number, lon: number): Promise<MapillaryNearbyImage> {
+  if (!config.MAPILLARY_ACCESS_TOKEN) {
+    return { available: false, imageUrl: null, capturedAt: null };
+  }
+  const latDelta = 0.0015;
+  const lonDelta = latDelta / Math.max(Math.cos((lat * Math.PI) / 180), 0.01);
+  const west = Math.max(-180, lon - lonDelta);
+  const south = Math.max(-90, lat - latDelta);
+  const east = Math.min(180, lon + lonDelta);
+  const north = Math.min(90, lat + latDelta);
+  const params = new URLSearchParams({
+    access_token: config.MAPILLARY_ACCESS_TOKEN,
+    fields: 'id,thumb_1024_url,computed_geometry,captured_at',
+    bbox: `${west},${south},${east},${north}`,
+    limit: '20',
+  });
+  try {
+    const response = await fetch(`https://graph.mapillary.com/images?${params.toString()}`, {
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) {
+      console.error('Mapillary nearby imagery request returned HTTP', response.status);
+      return { available: false, imageUrl: null, capturedAt: null };
+    }
+    const result = (await response.json()) as {
+      data?: Array<{
+        thumb_1024_url?: string;
+        captured_at?: string | number;
+        computed_geometry?: { coordinates?: [number, number] };
+      }>;
+    };
+    const nearest = (result.data || [])
+      .map((image) => {
+        const [imageLon, imageLat] = image.computed_geometry?.coordinates || [];
+        return {
+          image,
+          distance:
+            imageLat !== undefined &&
+            imageLon !== undefined &&
+            Number.isFinite(imageLat) &&
+            Number.isFinite(imageLon)
+              ? haversineDistanceM(lat, lon, imageLat, imageLon)
+              : Infinity,
+        };
+      })
+      .filter(
+        (entry) =>
+          entry.distance <= 200 &&
+          typeof entry.image.thumb_1024_url === 'string' &&
+          entry.image.thumb_1024_url.startsWith('https://'),
+      )
+      .sort((a, b) => a.distance - b.distance)[0]?.image;
+    return {
+      available: Boolean(nearest),
+      imageUrl: nearest?.thumb_1024_url || null,
+      capturedAt: nearest?.captured_at ? String(nearest.captured_at) : null,
+    };
+  } catch (error) {
+    console.error(
+      'Mapillary nearby imagery request failed; the Leaflet map remains available.',
+      error instanceof Error ? error.message : error,
+    );
+    return { available: false, imageUrl: null, capturedAt: null };
+  }
+}
+
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '15mb' }));
+  app.use(express.json({ limit: '60mb' }));
 
   // ------------------------------------------------------------------ public API
   app.get('/api/config', (_req, res) => {
@@ -210,6 +286,27 @@ async function startServer() {
     res.json({ results });
   });
 
+  app.get('/api/mapillary/nearby', async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lon = Number(req.query.lon);
+    if (!validCoordinates(lat, lon)) {
+      res.status(400).json({ error: 'Invalid Mapillary coordinates.' });
+      return;
+    }
+    res.json(await findNearbyMapillaryImage(lat, lon));
+  });
+
+  app.get('/api/streetview/metadata', async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lon = Number(req.query.lon);
+    if (!validCoordinates(lat, lon)) {
+      res.status(400).json({ error: 'Invalid Street View coordinates.' });
+      return;
+    }
+    const imagery = await findNearbyMapillaryImage(lat, lon);
+    res.json({ available: imagery.available, date: imagery.capturedAt });
+  });
+
   app.get('/api/map', async (req, res) => {
     const hoursRaw = req.query.hours;
     const hours = hoursRaw && hoursRaw !== 'all' ? Number(hoursRaw) : null;
@@ -263,7 +360,11 @@ async function startServer() {
   app.post('/api/reports', async (req, res) => {
     try {
       const {
-        photoBase64,
+        photosBase64,
+        photoMetadata: rawPhotoMetadata,
+        liveLatitude,
+        liveLongitude,
+        liveAccuracyM,
         latitude,
         longitude,
         severity,
@@ -273,17 +374,48 @@ async function startServer() {
         rainfallOverrideMm,
         requestCorrection,
         correctionNote,
-        exifTakenAtIso,
       } = req.body || {};
 
-      if (!photoBase64 || typeof photoBase64 !== 'string') {
-        throw new ReportError('Please upload a photo of the flooding — it is required.');
+      if (
+        !Array.isArray(photosBase64) ||
+        photosBase64.some((p) => typeof p !== 'string') ||
+        !Array.isArray(rawPhotoMetadata)
+      ) {
+        throw new ReportError('Please attach photographs and their capture details.');
       }
-      const cleanBase64 = photoBase64.includes(',') ? photoBase64.split(',', 2)[1] : photoBase64;
-      const photoBytes = Buffer.from(cleanBase64, 'base64');
+      const photos = photosBase64.map((p: string) =>
+        Buffer.from(p.includes(',') ? p.split(',', 2)[1] : p, 'base64'),
+      );
+      const photoMetadata = rawPhotoMetadata.map((entry: unknown, i: number) => {
+        if (typeof entry !== 'object' || entry === null) {
+          throw new ReportError(`Photo ${i + 1} has invalid capture details.`);
+        }
+        const metadata = entry as Record<string, unknown>;
+        if (metadata.source !== 'camera' && metadata.source !== 'gallery') {
+          throw new ReportError(`Photo ${i + 1} has invalid capture details.`);
+        }
+        const source: 'camera' | 'gallery' = metadata.source;
+        return {
+          source,
+          latitude: Number(metadata.latitude),
+          longitude: Number(metadata.longitude),
+          takenAt: typeof metadata.takenAt === 'string' ? metadata.takenAt : '',
+          heading:
+            metadata.heading === null || metadata.heading === undefined
+              ? null
+              : Number(metadata.heading),
+        };
+      });
 
       const result = await submitReport({
-        photoBytes,
+        photos,
+        photoMetadata,
+        liveLatitude: Number(liveLatitude),
+        liveLongitude: Number(liveLongitude),
+        liveAccuracyM:
+          liveAccuracyM === null || liveAccuracyM === undefined || liveAccuracyM === ''
+            ? null
+            : Number(liveAccuracyM),
         latitude: Number(latitude),
         longitude: Number(longitude),
         severity: severity as Severity,
@@ -296,7 +428,6 @@ async function startServer() {
             : Number(rainfallOverrideMm),
         requestCorrection: Boolean(requestCorrection),
         correctionNote: typeof correctionNote === 'string' ? correctionNote : '',
-        exifTakenAtIso: typeof exifTakenAtIso === 'string' ? exifTakenAtIso : null,
       });
       res.status(201).json(result);
     } catch (err) {

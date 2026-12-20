@@ -84,11 +84,26 @@ export const api = {
   reverseGeocode: (lat: number, lon: number) =>
     apiFetch<{ place: GeocodePlace | null }>(`/api/geocode/reverse?lat=${lat}&lon=${lon}`),
 
+  mapillaryNearby: (lat: number, lon: number) =>
+    apiFetch<{ available: boolean; imageUrl: string | null; capturedAt: string | null }>(
+      `/api/mapillary/nearby?lat=${lat}&lon=${lon}`,
+    ),
+
   searchGeocode: (q: string) =>
     apiFetch<{ results: GeocodePlace[] }>(`/api/geocode/search?q=${encodeURIComponent(q)}`),
 
   submitReport: (payload: {
-    photoBase64: string;
+    photosBase64: string[];
+    photoMetadata: Array<{
+      source: 'camera' | 'gallery';
+      latitude: number;
+      longitude: number;
+      takenAt: string;
+      heading: number | null;
+    }>;
+    liveLatitude: number;
+    liveLongitude: number;
+    liveAccuracyM: number | null;
     latitude: number;
     longitude: number;
     severity: Severity;
@@ -98,7 +113,6 @@ export const api = {
     rainfallOverrideMm: number | null;
     requestCorrection: boolean;
     correctionNote: string;
-    exifTakenAtIso?: string | null;
   }) =>
     apiFetch<SubmitReportResult>('/api/reports', {
       method: 'POST',

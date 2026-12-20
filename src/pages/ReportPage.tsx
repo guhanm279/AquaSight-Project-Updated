@@ -9,7 +9,7 @@ import type {
   Severity,
   SubmitReportResult,
 } from '../types.ts';
-import { ADVICE, fmtCoords, rainText, rptId, scoreText } from '../utils/format.ts';
+import { ADVICE, fmtCoords, haversineM, rainText, rptId, scoreText } from '../utils/format.ts';
 import { Icon } from '../components/Icon.tsx';
 import { LocationPickerMap } from '../components/LeafletMaps.tsx';
 import {
@@ -43,6 +43,81 @@ const SEVERITY_OPTIONS: Array<{ value: Severity; cls: string; title: string; des
 ];
 
 const AUTO_RAIN = 'Auto (live from Open-Meteo)';
+const MIN_PHOTOS = 3;
+const MAX_PHOTOS = 4;
+const MAX_PHOTO_MB = 10;
+
+interface EvidenceItem {
+  id: string;
+  name: string;
+  dataUrl: string;
+  originalDataUrl: string;
+  source: 'camera' | 'gallery';
+  lat: number;
+  lon: number;
+  takenAtIso: string;
+  heading: number | null;
+  address: string;
+}
+
+interface LiveGps {
+  lat: number;
+  lon: number;
+  accuracy: number | null;
+}
+
+class MissingPhotoGpsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MissingPhotoGpsError';
+  }
+}
+
+function playMissingGpsAlert(context: AudioContext): void {
+  if (context.state !== 'running') {
+    console.warn('Photo GPS warning sound could not play because browser audio is unavailable.');
+    return;
+  }
+  const start = context.currentTime;
+  for (const offset of [0, 0.24]) {
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    const toneStart = start + offset;
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(740, toneStart);
+    gain.gain.setValueAtTime(0.0001, toneStart);
+    gain.gain.exponentialRampToValueAtTime(0.08, toneStart + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, toneStart + 0.14);
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start(toneStart);
+    oscillator.stop(toneStart + 0.15);
+  }
+}
+
+function readLiveGps(): Promise<LiveGps> {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error('Device GPS is not supported in this browser.'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) =>
+        resolve({
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lon: Number(pos.coords.longitude.toFixed(6)),
+          accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
+        }),
+      () =>
+        reject(
+          new Error(
+            'Could not read your live GPS location. Allow location access in the browser and try again.',
+          ),
+        ),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+    );
+  });
+}
 const DEFAULT_NOTE = 'Default pilot-area location. Tap the map to move the pin to where the water is.';
 
 function fileToDataUrl(file: File): Promise<string> {
@@ -57,28 +132,55 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
-function convertToJpegDataUrl(dataUrl: string): Promise<string> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = img.naturalWidth || 640;
-      canvas.height = img.naturalHeight || 480;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        resolve(dataUrl);
-        return;
-      }
-      ctx.drawImage(img, 0, 0);
-      try {
-        resolve(canvas.toDataURL('image/jpeg', 0.92));
-      } catch {
-        resolve(dataUrl);
-      }
-    };
-    img.onerror = () => resolve(dataUrl);
-    img.src = dataUrl;
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('Could not prepare the photo stamp.'));
+    image.src = src;
   });
+}
+
+async function stampPhoto(
+  source: string,
+  details: {
+    address: string;
+    latitude: number;
+    longitude: number;
+    takenAt: string;
+    heading: number | null;
+  },
+): Promise<string> {
+  const image = await loadImage(source);
+  const canvas = document.createElement('canvas');
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Photo stamping is not supported in this browser.');
+
+  context.drawImage(image, 0, 0);
+  const scale = Math.max(1, canvas.width / 1000);
+  const padding = 12 * scale;
+  const lineHeight = 18 * scale;
+  const panelHeight = 3 * lineHeight + padding * 2;
+  context.fillStyle = 'rgba(2, 12, 22, 0.78)';
+  context.fillRect(0, canvas.height - panelHeight, canvas.width, panelHeight);
+  context.fillStyle = '#ffffff';
+  context.font = `600 ${14 * scale}px Arial`;
+  const address = details.address || `${details.latitude.toFixed(6)}, ${details.longitude.toFixed(6)}`;
+  context.fillText(address.slice(0, 100), padding, canvas.height - panelHeight + padding + lineHeight);
+  context.font = `500 ${12 * scale}px Arial`;
+  context.fillText(
+    `${details.latitude.toFixed(6)}, ${details.longitude.toFixed(6)}`,
+    padding,
+    canvas.height - panelHeight + padding + lineHeight * 2,
+  );
+  context.fillText(
+    `${new Date(details.takenAt).toLocaleString()}${details.heading === null ? '' : ` · ${details.heading}°`}`,
+    padding,
+    canvas.height - padding,
+  );
+  return canvas.toDataURL('image/jpeg', 0.9);
 }
 
 export function ReportPage({
@@ -90,10 +192,11 @@ export function ReportPage({
   onSubmitted: () => void;
   onNavigate: (page: PageSlug) => void;
 }) {
-  const [photoName, setPhotoName] = useState('');
-  const [photoBase64, setPhotoBase64] = useState<string>('');
-  const [hasExifGps, setHasExifGps] = useState(false);
-  const [exifTakenAtIso, setExifTakenAtIso] = useState<string | null>(null);
+  const [photos, setPhotos] = useState<EvidenceItem[]>([]);
+  const [liveGps, setLiveGps] = useState<LiveGps | null>(null);
+  const [liveGpsError, setLiveGpsError] = useState<string | null>(null);
+  const [readingLive, setReadingLive] = useState(false);
+  const [compassHeading, setCompassHeading] = useState<number | null>(null);
 
   const [lat, setLat] = useState<number>(appConfig.defaultLat);
   const [lon, setLon] = useState<number>(appConfig.defaultLon);
@@ -117,7 +220,32 @@ export function ReportPage({
 
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [photoGpsWarnings, setPhotoGpsWarnings] = useState<string[]>([]);
   const [result, setResult] = useState<SubmitReportResult | null>(null);
+
+  const requestCompassPermission = () => {
+    if (typeof DeviceOrientationEvent === 'undefined') return;
+    const orientation = DeviceOrientationEvent as typeof DeviceOrientationEvent & {
+      requestPermission?: () => Promise<'granted' | 'denied'>;
+    };
+    if (orientation.requestPermission) {
+      void orientation.requestPermission().catch(() => setCompassHeading(null));
+    }
+  };
+
+  useEffect(() => {
+    const onOrientation = (event: DeviceOrientationEvent) => {
+      const e = event as DeviceOrientationEvent & { webkitCompassHeading?: number };
+      const heading = Number.isFinite(e.webkitCompassHeading)
+        ? e.webkitCompassHeading!
+        : e.absolute && Number.isFinite(e.alpha)
+          ? (360 - Number(e.alpha)) % 360
+          : null;
+      setCompassHeading(heading === null ? null : Math.round(heading));
+    };
+    window.addEventListener('deviceorientation', onOrientation);
+    return () => window.removeEventListener('deviceorientation', onOrientation);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -162,55 +290,192 @@ export function ReportPage({
     }
   };
 
-  const handleFile = async (file: File | null) => {
-    if (!file) return;
-    setError(null);
-    setPhotoName(file.name);
-
+  const captureLiveGps = async (): Promise<LiveGps | null> => {
+    setReadingLive(true);
+    setLiveGpsError(null);
     try {
+      const live = await readLiveGps();
+      setLiveGps(live);
+      return live;
+    } catch (err) {
+      setLiveGps(null);
+      setLiveGpsError(err instanceof Error ? err.message : 'Could not read live GPS.');
+      return null;
+    } finally {
+      setReadingLive(false);
+    }
+  };
+
+  const readEvidence = async (file: File, source: 'camera' | 'gallery'): Promise<EvidenceItem> => {
+    const originalDataUrl = await fileToDataUrl(file);
+    let latitude: number;
+    let longitude: number;
+    let takenAtIso: string;
+    let heading: number | null = null;
+
+    if (source === 'gallery') {
       const [gps, meta] = await Promise.all([
         exifr.gps(file).catch(() => null),
         exifr
-          .parse(file, ['DateTimeOriginal', 'CreateDate', 'ModifyDate'])
+          .parse(file, ['DateTimeOriginal', 'CreateDate', 'ModifyDate', 'GPSImgDirection'])
           .catch(() => null),
       ]);
-
+      if (
+        !gps ||
+        !Number.isFinite(gps.latitude) ||
+        !Number.isFinite(gps.longitude) ||
+        (gps.latitude === 0 && gps.longitude === 0)
+      ) {
+        throw new MissingPhotoGpsError(
+          'No location data found in this photo—please upload the original file or take a live photo.',
+        );
+      }
       const rawDate = meta?.DateTimeOriginal || meta?.CreateDate || meta?.ModifyDate;
-      if (rawDate instanceof Date && !Number.isNaN(rawDate.getTime())) {
-        setExifTakenAtIso(rawDate.toISOString());
-      } else {
-        setExifTakenAtIso(null);
+      if (!(rawDate instanceof Date) || Number.isNaN(rawDate.getTime())) {
+        throw new Error(
+          'No capture time found in this photo—please upload the original file or take a live photo.',
+        );
       }
-
-      if (gps && Number.isFinite(gps.latitude) && Number.isFinite(gps.longitude)) {
-        if (!(gps.latitude === 0 && gps.longitude === 0)) {
-          const gLat = Number(gps.latitude.toFixed(6));
-          const gLon = Number(gps.longitude.toFixed(6));
-          setLat(gLat);
-          setLon(gLon);
-          setHasExifGps(true);
-          setLocNote("Location read from the photo's EXIF GPS data.");
-          fillNearestLandmark(gLat, gLon, false);
-        } else {
-          setHasExifGps(false);
-        }
-      } else {
-        setHasExifGps(false);
+      latitude = Number(gps.latitude.toFixed(6));
+      longitude = Number(gps.longitude.toFixed(6));
+      takenAtIso = rawDate.toISOString();
+      const direction = Number(meta?.GPSImgDirection);
+      heading = Number.isFinite(direction) ? Math.round((direction + 360) % 360) : null;
+      const age = Date.now() - rawDate.getTime();
+      if (age < -120_000 || age > appConfig.photoFreshnessMinutes * 60_000) {
+        throw new Error(
+          `This photo must be from the last ${appConfig.photoFreshnessMinutes} minutes. Please choose a recent original photo or take a live photo.`,
+        );
       }
-    } catch {
-      setHasExifGps(false);
-      setExifTakenAtIso(null);
+    } else {
+      let live: LiveGps;
+      try {
+        live = await readLiveGps();
+      } catch {
+        throw new MissingPhotoGpsError(
+          'Live GPS could not be captured for this photo. Allow location access and take it again.',
+        );
+      }
+      latitude = live.lat;
+      longitude = live.lon;
+      takenAtIso = new Date().toISOString();
+      heading = compassHeading;
     }
 
+    let address = '';
     try {
-      const dataUrl = await fileToDataUrl(file);
-      const isNativeJpegOrPng =
-        file.type === 'image/jpeg' || file.type === 'image/png';
-      const normalized = isNativeJpegOrPng ? dataUrl : await convertToJpegDataUrl(dataUrl);
-      setPhotoBase64(normalized);
+      const place = await api.reverseGeocode(latitude, longitude);
+      address = place.place?.displayName || place.place?.name || '';
     } catch {
-      setError('Could not read the selected image file.');
+      // Coordinates are still stamped when the address lookup is unavailable.
     }
+    const dataUrl = await stampPhoto(
+      originalDataUrl,
+      { address, latitude, longitude, takenAt: takenAtIso, heading },
+    );
+    if (dataUrl.length > MAX_PHOTO_MB * 1_400_000) {
+      throw new Error(`The stamped photo is larger than ${MAX_PHOTO_MB} MB. Please use a smaller image.`);
+    }
+    return {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      name: file.name,
+      dataUrl,
+      originalDataUrl,
+      source,
+      lat: latitude,
+      lon: longitude,
+      takenAtIso,
+      heading,
+      address,
+    };
+  };
+
+  const handleFiles = async (fileList: FileList | null, source: 'camera' | 'gallery') => {
+    if (!fileList || fileList.length === 0) return;
+    setError(null);
+    setPhotoGpsWarnings([]);
+    const room = MAX_PHOTOS - photos.length;
+    const incoming = Array.from(fileList);
+    if (room <= 0) {
+      setError(`You can attach at most ${MAX_PHOTOS} photographs. Remove one to add another.`);
+      return;
+    }
+    const messages: string[] = [];
+    if (incoming.length > room) {
+      messages.push(`Only ${MAX_PHOTOS} photographs are allowed; extra files were ignored.`);
+    }
+    let audioContext: AudioContext | null = null;
+    if (typeof window.AudioContext === 'function') {
+      try {
+        audioContext = new window.AudioContext();
+      } catch (err) {
+        console.warn('Could not initialize the photo GPS warning sound.', err);
+      }
+    }
+    const audioReady = audioContext
+      ? audioContext.resume().catch((err: unknown) => {
+          console.warn('Could not activate the photo GPS warning sound.', err);
+        })
+      : Promise.resolve();
+    const added: EvidenceItem[] = [];
+    const gpsWarnings: string[] = [];
+    for (const file of incoming.slice(0, room)) {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+        messages.push(`${file.name}: only JPG, PNG or WEBP photos are accepted.`);
+        continue;
+      }
+      if (file.size > MAX_PHOTO_MB * 1024 * 1024) {
+        messages.push(`${file.name}: larger than ${MAX_PHOTO_MB} MB.`);
+        continue;
+      }
+      try {
+        added.push(await readEvidence(file, source));
+      } catch (err) {
+        if (err instanceof MissingPhotoGpsError) {
+          gpsWarnings.push(file.name);
+        } else {
+          messages.push(`${file.name}: ${err instanceof Error ? err.message : 'could not be read.'}`);
+        }
+      }
+    }
+    if (gpsWarnings.length > 0) {
+      setPhotoGpsWarnings(gpsWarnings);
+    }
+    if (audioContext) {
+      const activeAudioContext = audioContext;
+      void audioReady.then(() => {
+        if (gpsWarnings.length > 0) playMissingGpsAlert(activeAudioContext);
+        window.setTimeout(() => {
+          if (activeAudioContext.state !== 'closed') {
+            void activeAudioContext.close().catch((err: unknown) => {
+              console.warn('Could not close the photo GPS warning audio context.', err);
+            });
+          }
+        }, gpsWarnings.length > 0 ? 600 : 0);
+      });
+    } else if (gpsWarnings.length > 0) {
+      console.warn('Photo GPS warning sound is not supported by this browser.');
+    }
+    if (messages.length) setError(messages.join(' '));
+    if (added.length === 0) return;
+
+    const firstWithGps = photos.length === 0 ? added[0] : undefined;
+    setPhotos((prev) => [...prev, ...added]);
+    if (firstWithGps) {
+      setLat(firstWithGps.lat);
+      setLon(firstWithGps.lon);
+      setLocNote(
+        firstWithGps.source === 'gallery'
+          ? "Location read from the first photo's EXIF GPS data."
+          : 'Location captured when the first live photo was taken.',
+      );
+      fillNearestLandmark(firstWithGps.lat, firstWithGps.lon, false);
+    }
+    if (!liveGps) void captureLiveGps();
+  };
+
+  const removePhoto = (id: string) => {
+    setPhotos((prev) => prev.filter((p) => p.id !== id));
   };
 
   const handleGeoToggle = (checked: boolean) => {
@@ -237,10 +502,9 @@ export function ReportPage({
   };
 
   const resetForm = () => {
-    setPhotoName('');
-    setPhotoBase64('');
-    setHasExifGps(false);
-    setExifTakenAtIso(null);
+    setPhotos([]);
+    setLiveGps(null);
+    setLiveGpsError(null);
     setLat(appConfig.defaultLat);
     setLon(appConfig.defaultLon);
     setLocNote(DEFAULT_NOTE);
@@ -256,15 +520,36 @@ export function ReportPage({
     setCorrectionNote('');
     setResult(null);
     setError(null);
+    setPhotoGpsWarnings([]);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (photos.length < MIN_PHOTOS || photos.length > MAX_PHOTOS) {
+      setError(`Please attach ${MIN_PHOTOS}–${MAX_PHOTOS} photographs of the flood location.`);
+      return;
+    }
     setSubmitting(true);
     try {
+      // Fresh live GPS reading at the moment of submission.
+      const live = await captureLiveGps();
+      if (!live) {
+        setError('Live GPS is required to verify your photographs. Allow location access and try again.');
+        return;
+      }
       const res = await api.submitReport({
-        photoBase64,
+        photosBase64: photos.map((p) => p.originalDataUrl),
+        photoMetadata: photos.map((p) => ({
+          source: p.source,
+          latitude: p.lat,
+          longitude: p.lon,
+          takenAt: p.takenAtIso,
+          heading: p.heading,
+        })),
+        liveLatitude: live.lat,
+        liveLongitude: live.lon,
+        liveAccuracyM: live.accuracy,
         latitude: lat,
         longitude: lon,
         severity,
@@ -274,7 +559,6 @@ export function ReportPage({
         rainfallOverrideMm: rainOverride.trim() === '' ? null : Number(rainOverride),
         requestCorrection,
         correctionNote,
-        exifTakenAtIso,
       });
       setResult(res);
       onSubmitted();
@@ -431,6 +715,28 @@ export function ReportPage({
                 <p className="aq-caption">
                   {rptId(report)} · rainfall source: {report.rainfall_source}
                 </p>
+                {result.geo ? (
+                  <div style={{ marginTop: 10 }}>
+                    <div style={{ font: '600 12px/16px var(--f-body)', color: 'var(--white)' }}>
+                      Photo location verification (limit {result.geo.tolerance_m} m from live GPS) ·{' '}
+                      {result.geo.all_passed ? 'all photos passed' : 'not all photos passed'}
+                    </div>
+                    {result.geo.photos.map((g) => (
+                      <div
+                        key={g.index}
+                        style={{ font: '500 12px/18px var(--f-mono)', color: g.status === 'pass' ? '#22C55E' : '#EF4444' }}
+                      >
+                        Photo {g.index + 1}:{' '}
+                        {g.status === 'missing'
+                          ? 'no geo tag'
+                          : `${g.latitude!.toFixed(6)}, ${g.longitude!.toFixed(6)} · ${Math.round(g.distance_m!)} m · ${g.status === 'pass' ? 'pass' : 'flagged'}`}
+                        {' · '}
+                        {g.capture_source} · {new Date(g.taken_at).toLocaleString()}
+                        {g.heading !== null ? ` · heading ${g.heading}°` : ''}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -491,38 +797,171 @@ export function ReportPage({
       ) : null}
 
       <div data-tutorial-id="report-upload-loc">
-        {/* Step 1: Photo */}
+        {/* Step 1: Photos */}
         <section className="aq-card-panel">
-          <StepHead n={1} title="Upload photograph" hint="JPG, JPEG, PNG, WEBP" />
+          <StepHead
+            n={1}
+            title="Upload photographs"
+            hint={`${MIN_PHOTOS}–${MAX_PHOTOS} photos · JPG, PNG, WEBP`}
+          />
           <div className="aq-split-7-5">
             <div>
-              <label className="aq-dropzone">
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  style={{ display: 'none' }}
-                  onChange={(e) => handleFile(e.target.files?.[0] || null)}
-                />
-                {photoBase64 ? (
-                  <img
-                    src={photoBase64}
-                    alt="Preview"
-                    style={{ maxHeight: 240, maxWidth: '100%', borderRadius: 8 }}
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+                <label
+                  className="aq-btn aq-btn-sm"
+                  style={{ cursor: 'pointer' }}
+                  onClick={requestCompassPermission}
+                >
+                  <Icon name="camera" size={14} /> Take photo
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    capture="environment"
+                    style={{ display: 'none' }}
+                    disabled={photos.length >= MAX_PHOTOS}
+                    onChange={(e) => {
+                      void handleFiles(e.target.files, 'camera');
+                      e.target.value = '';
+                    }}
                   />
-                ) : (
-                  <>
-                    <Icon name="camera" size={28} color="#22D3EE" />
-                    <strong style={{ color: '#F1F7FA', fontSize: 14 }}>
-                      Click to choose or capture a flood photo
-                    </strong>
-                    <span style={{ fontSize: 12 }}>Max 10 MB · JPG, PNG, WEBP</span>
-                  </>
-                )}
-              </label>
+                </label>
+                <label className="aq-btn aq-btn-sm" style={{ cursor: 'pointer' }}>
+                  <Icon name="image" size={14} /> Choose from gallery
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    multiple
+                    style={{ display: 'none' }}
+                    disabled={photos.length >= MAX_PHOTOS}
+                    onChange={(e) => {
+                      void handleFiles(e.target.files, 'gallery');
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                <span style={{ alignSelf: 'center', font: '500 12px/16px var(--f-mono)', color: 'var(--slate)' }}>
+                  {photos.length}/{MAX_PHOTOS} added · minimum {MIN_PHOTOS}
+                </span>
+              </div>
+
+              {photoGpsWarnings.length > 0 ? (
+                <div
+                  className="aq-msg error"
+                  role="alert"
+                  aria-live="assertive"
+                  aria-atomic="true"
+                  style={{ marginBottom: 12 }}
+                >
+                  GPS data is missing from {photoGpsWarnings.join(', ')}. These photos were not
+                  added. Upload the original photo with GPS enabled or take a new photo with
+                  location access turned on.
+                </div>
+              ) : null}
+
+              {photos.length === 0 ? (
+                <label className="aq-dropzone">
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    multiple
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      void handleFiles(e.target.files, 'gallery');
+                      e.target.value = '';
+                    }}
+                  />
+                  <Icon name="camera" size={28} color="#22D3EE" />
+                  <strong style={{ color: '#F1F7FA', fontSize: 14 }}>
+                    Add {MIN_PHOTOS}–{MAX_PHOTOS} photos of the same flooded spot
+                  </strong>
+                  <span style={{ fontSize: 12 }}>Different angles · Max {MAX_PHOTO_MB} MB each</span>
+                </label>
+              ) : (
+                <div className="aq-grid2">
+                  {photos.map((p, idx) => {
+                    const dist = liveGps ? haversineM(p.lat, p.lon, liveGps.lat, liveGps.lon) : null;
+                    const ok = dist !== null && dist <= appConfig.geoToleranceM;
+                    const color = dist === null ? '#94A3B8' : ok ? '#22C55E' : '#EF4444';
+                    return (
+                      <div
+                        key={p.id}
+                        style={{
+                          border: `1px solid ${color}`,
+                          borderRadius: 10,
+                          padding: 8,
+                          background: 'var(--mn)',
+                        }}
+                      >
+                        <img
+                          src={p.dataUrl}
+                          alt={`Photo ${idx + 1}`}
+                          style={{ width: '100%', height: 140, objectFit: 'cover', borderRadius: 8 }}
+                        />
+                        <div style={{ font: '600 12px/16px var(--f-body)', color: 'var(--white)', marginTop: 6 }}>
+                          {p.source === 'camera' ? 'Live camera photo' : 'Gallery original'}
+                        </div>
+                        <div style={{ font: '500 12px/16px var(--f-mono)', color: 'var(--slate)' }}>
+                          {p.address || `Lat ${p.lat.toFixed(6)}, Lon ${p.lon.toFixed(6)}`}
+                        </div>
+                        <div style={{ font: '600 12px/16px var(--f-body)', color, marginTop: 2 }}>
+                          {dist === null
+                            ? 'Waiting for live GPS…'
+                            : ok
+                              ? `✓ ${Math.round(dist)} m from live GPS`
+                              : `✗ ${Math.round(dist)} m from live GPS (limit ${appConfig.geoToleranceM} m)`}
+                        </div>
+                        <div style={{ font: '500 11px/16px var(--f-mono)', color: 'var(--slate)' }}>
+                          {new Date(p.takenAtIso).toLocaleString()}
+                          {p.heading !== null ? ` · ${p.heading}° compass` : ''}
+                        </div>
+                        <button
+                          type="button"
+                          className="aq-link"
+                          style={{ marginTop: 4 }}
+                          onClick={() => removePhoto(p.id)}
+                        >
+                          Remove photo {idx + 1}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div
+                style={{
+                  marginTop: 12,
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  background: 'var(--mn)',
+                  border: '1px solid var(--outline-s)',
+                  font: '500 12px/18px var(--f-mono)',
+                  color: 'var(--slate)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span>
+                  {readingLive
+                    ? 'Reading live GPS…'
+                    : liveGps
+                      ? `Live GPS: ${liveGps.lat.toFixed(6)}, ${liveGps.lon.toFixed(6)}${
+                          liveGps.accuracy !== null ? ` (±${Math.round(liveGps.accuracy)} m)` : ''
+                        }`
+                      : liveGpsError || 'Live GPS not captured yet.'}
+                </span>
+                <button type="button" className="aq-link" disabled={readingLive} onClick={() => captureLiveGps()}>
+                  {liveGps ? 'Refresh live GPS' : 'Capture live GPS'}
+                </button>
+              </div>
               <p className="aq-caption">
-                {photoName
-                  ? `${photoName} · ${hasExifGps ? 'EXIF GPS found — location filled in' : 'no GPS data in this photo'}`
-                  : 'GPS metadata (EXIF) is extracted automatically if the photo has it. On a phone, tap to use the camera.'}
+                Gallery photos need their original GPS and capture-time data and must be from the
+                last {appConfig.photoFreshnessMinutes} minutes. Live camera photos are stamped with
+                device GPS when taken. All photos are checked against fresh GPS at submit within{' '}
+                {appConfig.geoToleranceM} m.
               </p>
             </div>
             <div className="aq-tips">
@@ -531,9 +970,10 @@ export function ReportPage({
               </h3>
               <ul>
                 {[
+                  `Take ${MIN_PHOTOS}–${MAX_PHOTOS} photos of the same spot from different angles.`,
+                  'Turn on location tagging in your camera app, and stand at the flood location.',
                   'Include road kerbs, tyres or lamp posts so the AI can gauge depth.',
-                  'Keep the camera level and avoid blurry motion shots.',
-                  'Take the photo now — old or repeated photos are sent for review.',
+                  'Take the photos now — old or repeated photos are sent for review.',
                 ].map((tip) => (
                   <li key={tip}>
                     <Icon name="check" size={14} color="#22C55E" />
@@ -825,8 +1265,8 @@ export function ReportPage({
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#94A3B8', fontSize: 13 }}>
             <Icon name="lock" size={16} color="#14B8A6" />
-            Privacy: no name, phone number or email is collected. Location data stays inside this
-            system.
+            Privacy: no name, phone number or email is collected. Location is used for verification
+            and map/weather lookups with configured providers.
           </div>
           <button type="submit" className="aq-btn primary" disabled={submitting}>
             {submitting ? 'Processing your report…' : 'Submit Flood Report'}

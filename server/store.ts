@@ -1,4 +1,5 @@
 import type {
+  EvidencePhoto,
   AlertLogEntry,
   AuthorityEmailEntry,
   FloodReport,
@@ -61,6 +62,7 @@ export interface InsertReportInput {
   rainfall_mm: number | null;
   rainfall_source: string | null;
   is_demo: number;
+  evidence?: EvidencePhoto[];
 }
 
 export interface CorrectionRequestInput {
@@ -111,6 +113,7 @@ export function insertReport(
     hazard_score: null,
     alert_sent: 0,
     is_demo: report.is_demo ? 1 : 0,
+    ...(report.evidence ? { evidence: report.evidence } : {}),
   };
   reports.push(row);
 
@@ -219,6 +222,9 @@ export function deleteReport(reportId: number): string | null {
     if (r.duplicate_of === reportId) {
       r.duplicate_of = null;
     }
+  }
+  for (const extra of removed.evidence || []) {
+    if (extra.photo_path !== removed.photo_path) removePhotoBuffer(extra.photo_path);
   }
   return removed.photo_path;
 }

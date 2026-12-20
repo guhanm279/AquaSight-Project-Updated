@@ -21,13 +21,18 @@ export const APP_TIMEZONE = (process.env.APP_TIMEZONE || 'Asia/Kolkata').trim() 
 const rawCartoKey = (process.env.CARTO_API_KEY || '').trim();
 export const CARTO_API_KEY =
   rawCartoKey && !rawCartoKey.toUpperCase().includes('YOUR_') ? rawCartoKey : '';
+export const LOCATIONIQ_API_KEY = (process.env.LOCATIONIQ_API_KEY || '').trim();
+export const MAPILLARY_ACCESS_TOKEN = (process.env.MAPILLARY_ACCESS_TOKEN || '').trim();
 
 export const VERIFY_THRESHOLD = 0.70;
 export const REVIEW_THRESHOLD = 0.50;
-export const STALE_PHOTO_HOURS = 24;
+export const PHOTO_FRESHNESS_MINUTES = 15;
 export const DUPLICATE_PHOTO_HAMMING = 4;
 export const DUPLICATE_PHOTO_LOOKBACK_H = 48;
 export const MAX_UPLOAD_MB = 10;
+export const GEO_TOLERANCE_M = 50;
+export const MIN_EVIDENCE_PHOTOS = 3;
+export const MAX_EVIDENCE_PHOTOS = 4;
 export const MAX_DESCRIPTION_CHARS = 500;
 export const MAX_LANDMARK_CHARS = 120;
 

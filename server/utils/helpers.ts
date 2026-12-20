@@ -4,6 +4,7 @@ import * as config from '../config.ts';
 const EARTH_RADIUS_METERS = 6_371_000;
 const OPEN_METEO_URL = 'https://api.open-meteo.com/v1/forecast';
 const NOMINATIM_BASE = 'https://nominatim.openstreetmap.org';
+const LOCATIONIQ_REVERSE_URL = 'https://us1.locationiq.com/v1/reverse';
 
 const weatherCache = new Map<string, { expiresAt: number; data: PilotWeather }>();
 const geocodeCache = new Map<string, { expiresAt: number; data: unknown }>();
@@ -324,6 +325,48 @@ export async function reverseGeocode(
   const cached = geocodeCache.get(key);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.data as GeocodePlace | null;
+  }
+
+  if (config.LOCATIONIQ_API_KEY) {
+    const params = new URLSearchParams({
+      key: config.LOCATIONIQ_API_KEY,
+      lat: String(latitude),
+      lon: String(longitude),
+      format: 'json',
+    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(
+        `${LOCATIONIQ_REVERSE_URL}?${params.toString()}`,
+        { signal: controller.signal },
+      );
+      if (!response.ok) {
+        throw new Error(`LocationIQ reverse geocoding returned HTTP ${response.status}.`);
+      }
+      const payload = (await response.json()) as Record<string, unknown>;
+      const displayName = String(payload.display_name || '');
+      if (displayName) {
+        const place: GeocodePlace = {
+          name:
+            String(payload.name || '').trim().slice(0, 120) ||
+            displayName.split(',').slice(0, 2).join(',').trim().slice(0, 120),
+          displayName,
+          lat: latitude,
+          lon: longitude,
+        };
+        geocodeCache.set(key, { expiresAt: Date.now() + 10 * 60_000, data: place });
+        return place;
+      }
+      throw new Error('LocationIQ reverse geocoding returned no address.');
+    } catch (error) {
+      console.error(
+        'LocationIQ reverse geocoding failed; falling back to OpenStreetMap Nominatim.',
+        error instanceof Error ? error.message : error,
+      );
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   const params = new URLSearchParams({
