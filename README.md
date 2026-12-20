@@ -27,7 +27,7 @@ Set a unique `ADMIN_USERNAME` and strong `ADMIN_PASSWORD` in `.env`; admin acces
 This repository includes a Render Blueprint in `render.yaml`. In Render, choose **New → Blueprint**, connect this
 GitHub repository, and deploy the Blueprint from the `main` branch. It creates a Docker web service using:
 
-* The root `Dockerfile` builds a lightweight Node.js image. The Free Blueprint sets `AQUASIGHT_BACKEND=none`, so reports go to administrator review instead of starting TensorFlow.
+* The root `Dockerfile` includes the Python/TensorFlow MobileNetV2 worker and model. The Free Blueprint sets `AQUASIGHT_BACKEND=none`, so reports go to administrator review without loading TensorFlow at runtime.
 * Health check: `/api/config`
 
 The Blueprint sets `ADMIN_USERNAME=admin` and generates a unique `ADMIN_PASSWORD`. Find the generated password in
@@ -44,8 +44,8 @@ database and photo storage first. AquaSight is not an official emergency-warning
 
 For local development with MobileNetV2, install Python 3 and run `python -m pip install -r requirements-model.txt`;
 set `AQUASIGHT_PYTHON` if the Python executable is not on your PATH. Render's Free Blueprint disables automatic
-classification for memory stability. To enable automatic classification on a paid deployment, use a larger plan,
-install `requirements-model.txt` in the Docker image, include the model file, and set `AQUASIGHT_BACKEND=keras`.
+classification for memory stability. To enable automatic classification on a paid, higher-memory deployment, set
+`AQUASIGHT_BACKEND=keras`; the Docker image includes the model worker dependencies and model file.
 Reports can still be reviewed and verified by an administrator.
 
 ## The interface — "Deep Ocean Intelligence"

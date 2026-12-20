@@ -9,7 +9,6 @@ __pycache__
 .env.*
 dataset
 dataset_synthetic
-ai_model/model/*.keras
 database/*.db
 static/uploaded_photos/*
 !static/uploaded_photos/.gitkeep
