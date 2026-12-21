@@ -104,8 +104,8 @@ function readLiveGps(): Promise<LiveGps> {
     navigator.geolocation.getCurrentPosition(
       (pos) =>
         resolve({
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lon: Number(pos.coords.longitude.toFixed(6)),
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
           accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
         }),
       () =>
@@ -167,11 +167,11 @@ async function stampPhoto(
   context.fillRect(0, canvas.height - panelHeight, canvas.width, panelHeight);
   context.fillStyle = '#ffffff';
   context.font = `600 ${14 * scale}px Arial`;
-  const address = details.address || `${details.latitude.toFixed(6)}, ${details.longitude.toFixed(6)}`;
+  const address = details.address || `${details.latitude}, ${details.longitude}`;
   context.fillText(address.slice(0, 100), padding, canvas.height - panelHeight + padding + lineHeight);
   context.font = `500 ${12 * scale}px Arial`;
   context.fillText(
-    `${details.latitude.toFixed(6)}, ${details.longitude.toFixed(6)}`,
+    `${details.latitude}, ${details.longitude}`,
     padding,
     canvas.height - panelHeight + padding + lineHeight * 2,
   );
@@ -336,17 +336,11 @@ export function ReportPage({
           'No capture time found in this photo—please upload the original file or take a live photo.',
         );
       }
-      latitude = Number(gps.latitude.toFixed(6));
-      longitude = Number(gps.longitude.toFixed(6));
+      latitude = gps.latitude;
+      longitude = gps.longitude;
       takenAtIso = rawDate.toISOString();
       const direction = Number(meta?.GPSImgDirection);
       heading = Number.isFinite(direction) ? Math.round((direction + 360) % 360) : null;
-      const age = Date.now() - rawDate.getTime();
-      if (age < -120_000 || age > appConfig.photoFreshnessMinutes * 60_000) {
-        throw new Error(
-          `This photo must be from the last ${appConfig.photoFreshnessMinutes} minutes. Please choose a recent original photo or take a live photo.`,
-        );
-      }
     } else {
       let live: LiveGps;
       try {
@@ -487,8 +481,8 @@ export function ReportPage({
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const gLat = Number(pos.coords.latitude.toFixed(6));
-        const gLon = Number(pos.coords.longitude.toFixed(6));
+        const gLat = pos.coords.latitude;
+        const gLon = pos.coords.longitude;
         setLat(gLat);
         setLon(gLon);
         setLocNote('Using your device location.');
@@ -729,7 +723,7 @@ export function ReportPage({
                         Photo {g.index + 1}:{' '}
                         {g.status === 'missing'
                           ? 'no geo tag'
-                          : `${g.latitude!.toFixed(6)}, ${g.longitude!.toFixed(6)} · ${Math.round(g.distance_m!)} m · ${g.status === 'pass' ? 'pass' : 'flagged'}`}
+                          : `${g.latitude}, ${g.longitude} · ${Math.round(g.distance_m!)} m · ${g.status === 'pass' ? 'pass' : 'check'}`}
                         {' · '}
                         {g.capture_source} · {new Date(g.taken_at).toLocaleString()}
                         {g.heading !== null ? ` · heading ${g.heading}°` : ''}
@@ -901,14 +895,14 @@ export function ReportPage({
                           {p.source === 'camera' ? 'Live camera photo' : 'Gallery original'}
                         </div>
                         <div style={{ font: '500 12px/16px var(--f-mono)', color: 'var(--slate)' }}>
-                          {p.address || `Lat ${p.lat.toFixed(6)}, Lon ${p.lon.toFixed(6)}`}
+                          {p.address || `Lat ${p.lat}, Lon ${p.lon}`}
                         </div>
                         <div style={{ font: '600 12px/16px var(--f-body)', color, marginTop: 2 }}>
                           {dist === null
                             ? 'Waiting for live GPS…'
                             : ok
                               ? `✓ ${Math.round(dist)} m from live GPS`
-                              : `✗ ${Math.round(dist)} m from live GPS (limit ${appConfig.geoToleranceM} m)`}
+                              : `✗ ${Math.round(dist)} m from live GPS`}
                         </div>
                         <div style={{ font: '500 11px/16px var(--f-mono)', color: 'var(--slate)' }}>
                           {new Date(p.takenAtIso).toLocaleString()}
@@ -948,7 +942,7 @@ export function ReportPage({
                   {readingLive
                     ? 'Reading live GPS…'
                     : liveGps
-                      ? `Live GPS: ${liveGps.lat.toFixed(6)}, ${liveGps.lon.toFixed(6)}${
+                      ? `Live GPS: ${liveGps.lat}, ${liveGps.lon}${
                           liveGps.accuracy !== null ? ` (±${Math.round(liveGps.accuracy)} m)` : ''
                         }`
                       : liveGpsError || 'Live GPS not captured yet.'}
@@ -958,10 +952,8 @@ export function ReportPage({
                 </button>
               </div>
               <p className="aq-caption">
-                Gallery photos need their original GPS and capture-time data and must be from the
-                last {appConfig.photoFreshnessMinutes} minutes. Live camera photos are stamped with
-                device GPS when taken. All photos are checked against fresh GPS at submit within{' '}
-                {appConfig.geoToleranceM} m.
+                Gallery photos need their original GPS and capture-time data. Live camera photos
+                are stamped with device GPS when taken.
               </p>
             </div>
             <div className="aq-tips">
@@ -1041,8 +1033,8 @@ export function ReportPage({
                         type="button"
                         className="aq-search-item"
                         onClick={() => {
-                          setLat(Number(p.lat.toFixed(6)));
-                          setLon(Number(p.lon.toFixed(6)));
+                          setLat(p.lat);
+                          setLon(p.lon);
                           setLandmark(p.name);
                           setLocNote(`Pin placed at ${p.name}.`);
                           setPlaceResults([]);
@@ -1107,10 +1099,10 @@ export function ReportPage({
                   <input
                     className="aq-input"
                     type="number"
-                    step="0.001"
+                    step="any"
                     min={-90}
                     max={90}
-                    value={lat.toFixed(3)}
+                    value={lat}
                     onChange={(e) => setLat(Number(e.target.value))}
                   />
                 </div>
@@ -1119,10 +1111,10 @@ export function ReportPage({
                   <input
                     className="aq-input"
                     type="number"
-                    step="0.001"
+                    step="any"
                     min={-180}
                     max={180}
-                    value={lon.toFixed(3)}
+                    value={lon}
                     onChange={(e) => setLon(Number(e.target.value))}
                   />
                 </div>

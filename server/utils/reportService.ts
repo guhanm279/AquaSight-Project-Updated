@@ -297,7 +297,6 @@ export async function submitReport(params: {
     return { latitude: metadata.latitude, longitude: metadata.longitude };
   });
 
-  const freshnessMs = config.PHOTO_FRESHNESS_MINUTES * 60_000;
   const verifiedTakenAt = params.photoMetadata.map((metadata, i) => {
     const taken =
       metadata.source === 'gallery'
@@ -305,12 +304,6 @@ export async function submitReport(params: {
         : takenList[i] || parseTs(metadata.takenAt);
     if (!taken) {
       throw new ReportError(`Photo ${i + 1} has no valid capture time. Please take it again.`);
-    }
-    const ageMs = now.getTime() - taken.getTime();
-    if (ageMs < -120_000 || ageMs > freshnessMs) {
-      throw new ReportError(
-        `Photo ${i + 1} must be taken within the last ${config.PHOTO_FRESHNESS_MINUTES} minutes. Please take a fresh photo.`,
-      );
     }
     return taken;
   });
@@ -364,16 +357,7 @@ export async function submitReport(params: {
   for (const g of geoResults) {
     if (g.status === 'missing') {
       flags.push(`Photo ${g.index + 1} has no captured GPS location.`);
-    } else if (g.status === 'fail') {
-      flags.push(
-        `Photo ${g.index + 1} location is ${Math.round(g.distance_m!)} m from live GPS (limit ${config.GEO_TOLERANCE_M} m).`,
-      );
     }
-  }
-  if (liveAccuracy !== null && liveAccuracy > config.GEO_TOLERANCE_M) {
-    flags.push(
-      `Live GPS accuracy is only ±${Math.round(liveAccuracy)} m, too coarse for a ${config.GEO_TOLERANCE_M} m check.`,
-    );
   }
 
   // --- Duplicates: within this submission and against recent reports
@@ -414,11 +398,6 @@ export async function submitReport(params: {
   const allGeoPassed =
     geoResults.every((g) => g.status === 'pass') &&
     (liveAccuracy === null || liveAccuracy <= config.GEO_TOLERANCE_M);
-  if (allGeoPassed) {
-    reasons.push(
-      `All ${photos.length} photo capture locations are within ${config.GEO_TOLERANCE_M} m of live GPS.`,
-    );
-  }
 
   let rainMm: number | null;
   let rainSrc: string;

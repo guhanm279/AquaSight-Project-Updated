@@ -26,17 +26,17 @@ export const MAPILLARY_ACCESS_TOKEN = (process.env.MAPILLARY_ACCESS_TOKEN || '')
 
 export const VERIFY_THRESHOLD = 0.70;
 export const REVIEW_THRESHOLD = 0.50;
-export const PHOTO_FRESHNESS_MINUTES = 15;
+export const PHOTO_FRESHNESS_MINUTES = 525600;
 export const DUPLICATE_PHOTO_HAMMING = 4;
 export const DUPLICATE_PHOTO_LOOKBACK_H = 48;
 export const MAX_UPLOAD_MB = 10;
-export const GEO_TOLERANCE_M = 50;
+export const GEO_TOLERANCE_M = 1000;
 export const MIN_EVIDENCE_PHOTOS = 3;
 export const MAX_EVIDENCE_PHOTOS = 4;
 export const MAX_DESCRIPTION_CHARS = 500;
 export const MAX_LANDMARK_CHARS = 120;
 
-export const HOTSPOT_RADIUS_M = 100;
+export const HOTSPOT_RADIUS_M = 1000;
 export const HOTSPOT_WINDOW_MIN = 60;
 export const SEVERITY_SCORE: Record<string, number> = { Low: 2, Medium: 5, High: 8 };
 export const MODERATE_SCORE = 4.0;

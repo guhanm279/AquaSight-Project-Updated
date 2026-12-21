@@ -115,7 +115,7 @@ export function outsidePilotArea(lat: number, lon: number): boolean {
 }
 
 export function fmtCoords(lat: number, lon: number): string {
-  return `${Math.abs(lat).toFixed(3)}° ${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(3)}° ${lon >= 0 ? 'E' : 'W'}`;
+  return `${Math.abs(lat)}° ${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon)}° ${lon >= 0 ? 'E' : 'W'}`;
 }
 
 // ------------------------------------------------------------------ format

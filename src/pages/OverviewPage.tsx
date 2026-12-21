@@ -475,8 +475,8 @@ export function OverviewPage({
             </div>
             <p className="d" style={{ marginTop: 10 }}>
               A hotspot also becomes high risk when {appConfig.alertHighReports}+ High-severity
-              verified reports arrive within {appConfig.hotspotWindowMin} minutes. Verified reports
-              within {appConfig.hotspotRadiusM} m group into one hotspot.
+              verified reports arrive within {appConfig.hotspotWindowMin} minutes. Nearby verified
+              reports are grouped into one hotspot.
             </p>
           </section>
         </div>

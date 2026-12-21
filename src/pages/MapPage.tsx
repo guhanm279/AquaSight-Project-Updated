@@ -92,8 +92,8 @@ export function MapPage({
       (pos) => {
         setGeoBusy(false);
         setLocalFocus({
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lon: Number(pos.coords.longitude.toFixed(6)),
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
           label: 'GPS',
           name: 'Your current location',
         });

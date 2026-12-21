@@ -38,8 +38,8 @@ export function verifyPhotoGeo(
     taken_at: metadata.takenAt,
     heading: metadata.heading,
     address,
-    latitude: Number(photoLocation.latitude.toFixed(6)),
-    longitude: Number(photoLocation.longitude.toFixed(6)),
+    latitude: photoLocation.latitude,
+    longitude: photoLocation.longitude,
     distance_m: Math.round(distance * 10) / 10,
     status: distance <= toleranceM ? 'pass' : 'fail',
   };

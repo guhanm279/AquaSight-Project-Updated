@@ -376,7 +376,7 @@ export function LocationPickerMap({
 
     const marker = L.marker([lat, lon], { icon: pin }).bindTooltip('Flood location').addTo(map);
     map.on('click', (ev: L.LeafletMouseEvent) => {
-      onPick(Number(ev.latlng.lat.toFixed(6)), Number(ev.latlng.lng.toFixed(6)));
+      onPick(ev.latlng.lat, ev.latlng.lng);
     });
 
     mapRef.current = map;

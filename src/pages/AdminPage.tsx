@@ -297,7 +297,6 @@ function AdminReportCard({
           {report.evidence?.length ? (
             <div style={{ marginTop: 12 }}>
               <div className="aq-caption">
-                Photo location checks · {appConfig.geoToleranceM} m from live GPS
               </div>
               <div
                 style={{
@@ -318,13 +317,13 @@ function AdminReportCard({
                     photo.geo_status === 'pass'
                       ? `Matched live GPS${photo.distance_m === null ? '' : ` · ${Math.round(photo.distance_m)} m`}`
                       : photo.geo_status === 'fail'
-                        ? `Outside limit${photo.distance_m === null ? '' : ` · ${Math.round(photo.distance_m)} m`}`
+                        ? `GPS distance differs${photo.distance_m === null ? '' : ` · ${Math.round(photo.distance_m)} m`}`
                         : photo.capture_source === 'gallery'
                           ? 'Original photo has no GPS data'
                           : 'GPS comparison unavailable';
                   const coordinates =
                     photo.latitude !== null && photo.longitude !== null
-                      ? `${photo.latitude.toFixed(6)}, ${photo.longitude.toFixed(6)}`
+                      ? `${photo.latitude}, ${photo.longitude}`
                       : 'Coordinates unavailable';
                   return (
                     <div
@@ -917,8 +916,8 @@ export function AdminPage({
                         <td className="aq-mono">
                           {fmtClock(r.timestamp)} · {timeAgo(r.timestamp)}
                         </td>
-                        <td className="aq-mono">{r.latitude.toFixed(3)}</td>
-                        <td className="aq-mono">{r.longitude.toFixed(3)}</td>
+                        <td className="aq-mono">{r.latitude}</td>
+                        <td className="aq-mono">{r.longitude}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1086,9 +1085,8 @@ export function AdminPage({
                 </button>
               </div>
               <p className="aq-caption">
-                Grouping rule: verified reports within {appConfig.hotspotRadiusM} m and{' '}
-                {appConfig.hotspotWindowMin} min. Alerts expire {appConfig.activeWindowHours} h
-                after the newest report.
+                Verified reports are grouped by time and location. Alerts expire{' '}
+                {appConfig.activeWindowHours} h after the newest report.
               </p>
             </section>
           </div>

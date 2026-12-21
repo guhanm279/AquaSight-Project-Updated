@@ -158,7 +158,7 @@ export async function stampPhoto(
   const mapHeight = details.mapImage ? Math.round(mapWidth * 0.64) : 0;
   const panelHeight = Math.max(lineHeight * 3 + padding * 2, mapHeight + padding * 2);
   const address = escapeXml(details.address.slice(0, Math.max(24, Math.floor(width / (8 * scale)))));
-  const coords = `${details.latitude.toFixed(6)}, ${details.longitude.toFixed(6)}`;
+  const coords = `${details.latitude}, ${details.longitude}`;
   const time = escapeXml(
     `${details.takenAt}${details.heading === null ? '' : ` · heading ${details.heading}°`}`,
   );
